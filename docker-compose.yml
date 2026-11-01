@@ -1,0 +1,12 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    container_name: nyc_traffic_app
+    volumes:
+      - .:/app
+    environment:
+      - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY}
+      - NYC_APP_TOKEN=${NYC_APP_TOKEN}
+    command: python src/pipeline/fetch_data.py
