@@ -1,0 +1,6 @@
+month,division,line,day_type,reporting_category,delays
+2020-01-01T00:00:00.000,A DIVISION,1,1,Crew Availability,17
+2020-01-01T00:00:00.000,A DIVISION,1,1,Infrastructure & Equipment,400
+2020-01-01T00:00:00.000,A DIVISION,1,1,Operating Conditions,332
+2020-01-01T00:00:00.000,A DIVISION,1,1,External Factors,314
+2020-01-01T00:00:00.000,A DIVISION,1,1,Police & Medical,345
