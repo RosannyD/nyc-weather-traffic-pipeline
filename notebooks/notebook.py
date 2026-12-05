@@ -73,3 +73,77 @@ summary_cols = [
 
 forecast_6h_summary = f6[summary_cols].sort_values("borough").reset_index(drop=True)
 print(forecast_6h_summary.to_string(index=False))
+
+with sqlite3.connect(DB_PATH) as conn:
+  f6.to_sql(
+      "weather_6h_features", conn, if_exists="replace", index=False
+  )
+
+  rename_map = {
+    "main.temp": "temp_f",
+    "main.feels_like": "feels_like_f",
+    "main.humidity": "humidity_pct",
+    "clouds.all": "clouds_pct",
+    "visibility": "visibility_m",
+    "wind.speed": "wind_speed_mph",
+    "wind.gust": "wind_gust_mph",
+    "rain.3h": "rain_3h_mm",
+    "snow.3h": "snow_3h_mm",
+}
+
+handoff_df = f6.rename(columns=rename_map).copy()
+
+desired_cols = [
+    "borough",
+    "time_nyc",
+    "hours_ahead",
+    "abs_diff_6h",
+    "weather_main",
+    "weather_desc",
+    "temp_f",
+    "feels_like_f",
+    "humidity_pct",
+    "clouds_pct",
+    "visibility_m",
+    "wind_speed_mph",
+    "wind_gust_mph",
+    "precip_3h_in",
+    "pop",
+    "rain_3h_mm",
+    "snow_3h_mm",
+    "high_precip_flag",
+    "high_prob_precip_flag",
+    "high_wind_flag",
+    "freezing_flag",
+    "weather_stress_index",
+    "tipping_point_flag",
+]
+
+handoff_df = handoff_df[[c for c in desired_cols if c in handoff_df.columns]]
+
+with sqlite3.connect(DB_PATH) as conn:
+  handoff_df.to_sql(
+      "weather_6h_features", conn, if_exists="replace", index=False
+  )
+
+print(
+    handoff_df[[
+        c
+        for c in [
+            "borough",
+            "time_nyc",
+            "hours_ahead",
+            "weather_main",
+            "temp_f",
+            "wind_speed_mph",
+            "precip_3h_in",
+            "pop",
+            "high_precip_flag",
+            "high_wind_flag",
+            "freezing_flag",
+            "weather_stress_index",
+            "tipping_point_flag",
+        ]
+        if c in handoff_df.columns
+    ]].to_string(index=False)
+)
