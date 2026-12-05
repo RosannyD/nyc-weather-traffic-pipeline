@@ -1,2 +1,0 @@
-weather,base,visibility,dt,timezone,id,name,cod,coord.lon,coord.lat,main.temp,main.feels_like,main.temp_min,main.temp_max,main.pressure,main.humidity,main.sea_level,main.grnd_level,wind.speed,wind.deg,wind.gust,clouds.all,sys.type,sys.id,sys.country,sys.sunrise,sys.sunset,fetch_timestamp
-"[{'id': 800, 'main': 'Clear', 'description': 'clear sky', 'icon': '01n'}]",stations,10000,1793755942,-18000,5128581,New York,200,-74.0101,40.7144,16.36,16.06,14.39,17.29,1024,77,1024,1020,3.13,165,4.47,0,2,2111743,US,1793705316,1793742631,2026-11-04 01:39:51
