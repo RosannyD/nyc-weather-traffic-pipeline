@@ -1,108 +1,75 @@
-#%%
-# import os
-# import sqlite3
-# import pandas as pd
-
-# # Connect to your SQLite database
-# conn = sqlite3.connect("../data/pipeline.db" if os.path.exists("../data/pipeline.db") else "data/pipeline.db")
-
-# # Read the raw weather table into a DataFrame
-# weather_df = pd.read_sql("SELECT * FROM weather_raw", conn)
-# conn.close()
-
-# # Renders the rich interactive table view
-# weather_df
-# # %%
-# #%%
-# import pandas as pd
-# import sqlite3
-
-# # Connect to your SQLite database (using ../ to go from notebooks/ to the root data/ folder)
-# conn = sqlite3.connect("../data/pipeline.db")
-
-# # Query sqlite_master to get all table names
-# tables_df = pd.read_sql(
-#     "SELECT name FROM sqlite_master WHERE type='table';", conn
-# )
-
-# # Display the tables
-# print(tables_df)
-
-# # Close the connection
-# conn.close()
-# # %%
-# #%%
-# import pandas as pd
-# import sqlite3
-
-# # Connect to the database
-# conn = sqlite3.connect("../data/pipeline.db")
-
-# # Preview Weather table
-# print("--- Weather RAW PREVIEW ---")
-# weather_df = pd.read_sql("SELECT * FROM weather_raw LIMIT 3", conn)
-# display(weather_df)
-
-# # Preview Traffic Speeds table
-# print("--- TRAFFIC RAW PREVIEW ---")
-# traffic_df = pd.read_sql("SELECT * FROM traffic_raw LIMIT 3", conn)
-# display(traffic_df)
-
-# # Preview MTA Subway Delays table
-# print("\n--- SUBWAY RAW PREVIEW ---")
-# subway_df = pd.read_sql("SELECT * FROM subway_raw LIMIT 3", conn)
-# display(subway_df)
-
-# conn.close()
-# # %%
 import sqlite3
 import numpy as np
 import pandas as pd
 
-conn = sqlite3.connect(
-    "../data/pipeline.db"
-)  # Use "data/pipeline.db" from project root
-df = pd.read_sql("SELECT * FROM weather_nyc_raw", conn)
+# Adjust path if running from a different working directory
+DB_PATH = (
+    "data/pipeline.db"
+    if __import__("os").path.exists("data/pipeline.db")
+    else "../data/pipeline.db"
+)
+
+conn = sqlite3.connect(DB_PATH)
+weather_df = pd.read_sql("SELECT * FROM weather_nyc_raw", conn)
 conn.close()
 
-# Parse NYC timestamps and filter to forecasts ~6 hours ahead
-df["time_nyc"] = pd.to_datetime(df["time_nyc"])
-now_nyc = pd.Timestamp.now(tz=df["time_nyc"].dt.tz)
-df["hours_ahead"] = (df["time_nyc"] - now_nyc).dt.total_seconds() / 3600
+# 1. Normalize timestamps to NYC local time
+weather_df["time_nyc"] = pd.to_datetime(weather_df["time_nyc"])
+now_nyc = pd.Timestamp.now(tz=weather_df["time_nyc"].dt.tz)
+weather_df["hours_ahead"] = (
+    weather_df["time_nyc"] - now_nyc
+).dt.total_seconds() / 3600
 
-# OpenWeatherMap 3-hour steps: select the forecast closest to +6 hours per borough
-idx_6h = (
-    df[df["hours_ahead"] >= 0]
-    .assign(dist_6h=(df["hours_ahead"] - 6).abs())
-    .groupby("borough")["dist_6h"]
-    .idxmin()
+# 2. Ensure optional OpenWeatherMap columns exist even during dry/calm forecasts
+for col in ["rain.3h", "snow.3h", "wind.gust", "pop"]:
+  if col not in weather_df.columns:
+    weather_df[col] = 0.0
+  weather_df[col] = weather_df[col].fillna(0.0)
+
+# 3. Select the forecast step closest to +6 hours ahead per borough
+future_df = weather_df[weather_df["hours_ahead"] >= 0].copy()
+future_df["abs_diff_6h"] = (future_df["hours_ahead"] - 6.0).abs()
+
+idx_6h = future_df.groupby("borough")["abs_diff_6h"].idxmin()
+f6 = future_df.loc[idx_6h].copy()
+
+# 4. Convert precipitation (mm over 3h -> inches) and compute stress indicators
+f6["precip_3h_in"] = (f6["rain.3h"] + f6["snow.3h"]) / 25.4
+f6["high_precip_flag"] = f6["precip_3h_in"] >= 0.10
+f6["high_wind_flag"] = (f6["wind.speed"] >= 15.0) | (f6["wind.gust"] >= 25.0)
+f6["freezing_flag"] = f6["main.temp"] <= 32.0
+f6["high_prob_precip_flag"] = f6["pop"] >= 0.60
+
+# Continuous stress score to spot compounding weather pressure
+f6["weather_stress_index"] = (
+    f6["precip_3h_in"] * 12.0
+    + np.maximum(f6["wind.speed"] - 10.0, 0.0) * 0.25
+    + np.maximum(f6["wind.gust"] - 20.0, 0.0) * 0.20
+    + np.where(f6["main.temp"] <= 32.0, 2.0, 0.0)
 )
-forecast_6h = df.loc[idx_6h].copy()
 
-# Normalize optional precipitation columns (rain.3h / snow.3h may not exist when dry)
-for col in ["rain.3h", "snow.3h", "wind.gust"]:
-  if col not in forecast_6h.columns:
-    forecast_6h[col] = 0.0
-  forecast_6h[col] = forecast_6h[col].fillna(0.0)
+# Non-linear tipping-point flag when multiple stress conditions compound
+f6["tipping_point_flag"] = (
+    f6["high_precip_flag"].astype(int)
+    + f6["high_wind_flag"].astype(int)
+    + f6["freezing_flag"].astype(int)
+) >= 2
 
-# Define simple weather stress flags for the 6-hour congestion model
-forecast_6h["precip_3h_in"] = (forecast_6h["rain.3h"] + forecast_6h["snow.3h"]) / 25.4
-forecast_6h["high_wind_flag"] = forecast_6h["wind.speed"] >= 15
-forecast_6h["precip_flag"] = forecast_6h["precip_3h_in"] > 0.05
-forecast_6h["weather_stress_score"] = (
-    forecast_6h["precip_3h_in"] * 10
-    + np.maximum(forecast_6h["wind.speed"] - 10, 0) * 0.2
-)
-
-cols = [
+summary_cols = [
     "borough",
     "time_nyc",
+    "hours_ahead",
     "weather_main",
     "main.temp",
     "wind.speed",
     "precip_3h_in",
+    "pop",
+    "high_precip_flag",
     "high_wind_flag",
-    "precip_flag",
-    "weather_stress_score",
+    "freezing_flag",
+    "weather_stress_index",
+    "tipping_point_flag",
 ]
-print(forecast_6h[cols].sort_values("borough").to_string(index=False))
+
+forecast_6h_summary = f6[summary_cols].sort_values("borough").reset_index(drop=True)
+print(forecast_6h_summary.to_string(index=False))
