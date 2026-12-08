@@ -1,0 +1,13 @@
+# Everything the ETL / MySQL / EDA layer needs (Python 3.11):
+#   pip install -r requirements-etl.txt
+pandas>=2.2
+numpy>=1.26
+requests>=2.31        # NYC Open Data API (DOT traffic speeds)
+python-dotenv>=1.0    # reads .env
+certifi               # CA bundle for TLS to the hosted database
+SQLAlchemy>=2.0
+PyMySQL>=1.1
+cryptography>=42      # PyMySQL needs this for MySQL 8 / TLS logins
+matplotlib>=3.8       # EDA charts
+scipy>=1.11           # EDA significance tests
+ipykernel>=6.29       # run the EDA notebook in VS Code / Jupyter
