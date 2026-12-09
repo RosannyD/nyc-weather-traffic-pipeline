@@ -1,0 +1,18 @@
+# Use an official R base image
+FROM rocker/r-ver:4.6.2
+
+# Set the working directory
+WORKDIR /app
+
+# Install required R packages
+RUN Rscript -e "install.packages(c('DBI', 'RSQLite', 'dplyr', 'lubridate', 'rsample'), repos='https://cloud.r-project.org')"
+
+# Copy modeling scripts into the container
+COPY src/pipeline/modeling/ /app/src/pipeline/modeling/
+
+# Create directory for the SQLite database
+RUN mkdir -p /app/data
+
+# Execute the data preparation script
+# Execute the complete modeling pipeline
+CMD ["Rscript", "src/pipeline/modeling/forecast.R"]
