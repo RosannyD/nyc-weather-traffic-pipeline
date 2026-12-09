@@ -23,6 +23,11 @@ class ModeForecast:
     drivers: dict         # factor -> approx. percentage points of the change it explains
 
 
+MIN_BASE = 20.0      # crowding modes: % change is measured against at least this index value
+CALIB_FRAC = 0.15    # share of the newest training rows held back to calibrate the uncertainty range
+MIN_CALIB = 300      # skip calibration when there are fewer calibration rows than this
+
+
 def _gbm(quantile=None):
     kw = dict(learning_rate=0.06, max_iter=350, max_depth=6, min_samples_leaf=40,
               l2_regularization=1.0, random_state=0)
@@ -31,20 +36,35 @@ def _gbm(quantile=None):
     return HistGradientBoostingRegressor(**kw)
 
 
-def pct_change(pred, now):
-    return (pred - now) / now * 100
+def pct_change(pred, now, floor=0.0):
+    """% change; `floor` stops a near-zero starting value (an empty overnight train) from exploding it."""
+    return (pred - now) / np.maximum(now, floor) * 100
 
 
 class CongestionForecaster:
-    def __init__(self, horizon=HORIZON_H):
+    def __init__(self, horizon=HORIZON_H, residual=False, calibrate=False):
         self.h = horizon
+        self.residual = residual        # optional: learn the gap from the typical value for that hour (did not help on real data)
+        self.calibrate = calibrate      # optional: re-scale the 80% range on a held-back slice (helps when conditions are stable)
+
+    def _floor(self, m):
+        return MIN_BASE if MODES[m].get("kind", "time") == "crowding" else 0.0
+
+    def _base(self, X):
+        """Value the model's output is added to: the typical value at the target hour (fallback: now)."""
+        if not self.residual:
+            return np.zeros(len(X))
+        return X["hist_tt_target"].fillna(X["tt_now"]).fillna(0.0).values
+
+    def _point(self, m, X):
+        return self._base(X) + self.models[m]["point"].predict(X[self.cols[m]])
 
     # ---------------------------------------------------------------- training
     def fit(self, df, train_end):
         train_end = pd.Timestamp(train_end)
         self.modes = [m for m in MODES if f"tt_{m}" in df.columns]   # modes with data
         self.fc_full = simulate_forecast(df, self.h)
-        self.hist, self.X, self.y, self.models, self.cols = {}, {}, {}, {}, {}
+        self.hist, self.X, self.y, self.models, self.cols, self.margin = {}, {}, {}, {}, {}, {}
         for m in self.modes:
             self.hist[m] = hist_tables(df.loc[:train_end], m)
             X = build_features(df, m, self.hist[m], self.fc_full, self.h)
@@ -54,29 +74,52 @@ class CongestionForecaster:
             self.X[m], self.y[m] = X, y
             # skip features with no data at all (e.g. demand when only travel times are available)
             self.cols[m] = [c for c in X.columns if X.loc[ok, c].notna().any()]
+            base = pd.Series(self._base(X), index=X.index)
+            yr = (y - base)                                   # what the models learn (gap from typical if residual)
             Xtr = X.loc[ok, self.cols[m]]
-            self.models[m] = {"point": _gbm().fit(Xtr, y[ok]),
-                              "lo": _gbm(0.10).fit(Xtr, y[ok]),
-                              "hi": _gbm(0.90).fit(Xtr, y[ok])}
+            point = _gbm().fit(Xtr, yr[ok])
+
+            # interval models: fit on the older part, calibrate the range on the newest part
+            ok_idx = X.index[ok]
+            n_cal = int(len(ok_idx) * CALIB_FRAC) if self.calibrate else 0
+            self.margin[m] = 0.0
+            if n_cal >= MIN_CALIB:
+                split = ok_idx[len(ok_idx) - n_cal]
+                fit_m = ok & (X.index <= split)
+                cal_m = ok & (X.index > split + pd.Timedelta(hours=self.h))
+            else:
+                fit_m, cal_m = ok, None
+            Xf = X.loc[fit_m, self.cols[m]]
+            lo_m, hi_m = _gbm(0.10).fit(Xf, yr[fit_m]), _gbm(0.90).fit(Xf, yr[fit_m])
+            self.models[m] = {"point": point, "lo": lo_m, "hi": hi_m}
+            if cal_m is not None and cal_m.sum() >= MIN_CALIB:
+                Xc = X.loc[cal_m, self.cols[m]]
+                lo_c, hi_c = lo_m.predict(Xc), hi_m.predict(Xc)
+                score = np.maximum(lo_c - yr[cal_m].values, yr[cal_m].values - hi_c)
+                n = len(score)
+                self.margin[m] = float(np.quantile(score, min(1.0, np.ceil((n + 1) * 0.8) / n)))
         return self
 
     def _predict_rows(self, m, X):
-        X = X[self.cols[m]]
-        pt = self.models[m]["point"].predict(X)
-        lo = np.minimum(self.models[m]["lo"].predict(X), pt)
-        hi = np.maximum(self.models[m]["hi"].predict(X), pt)
-        return pt, lo, hi
+        base = self._base(X)
+        Xc = X[self.cols[m]]
+        pt = base + self.models[m]["point"].predict(Xc)
+        lo = base + self.models[m]["lo"].predict(Xc) - self.margin[m]
+        hi = base + self.models[m]["hi"].predict(Xc) + self.margin[m]
+        return pt, np.minimum(lo, pt), np.maximum(hi, pt)
 
     # -------------------------------------------------------------- evaluation
     def evaluate(self, test_start):
         rows = []
         for m in self.modes:
             X, y = self.X[m], self.y[m]
-            te = (X.index >= pd.Timestamp(test_start)) & y.notna().values & X["f_snow_mm"].notna().values
+            te = (X.index >= pd.Timestamp(test_start)) & y.notna().values & X["f_snow_mm"].notna().values \
+                 & X["tt_now"].notna().values & X["hist_tt_target"].notna().values   # need a real "now" to compare with
             Xt, yt = X[te], y[te]
+            fl = self._floor(m)
             pt, lo, hi = self._predict_rows(m, Xt)
             now, hist = Xt["tt_now"].values, Xt["hist_tt_target"].values
-            true_pct, pred_pct = pct_change(yt.values, now), pct_change(pt, now)
+            true_pct, pred_pct = pct_change(yt.values, now, fl), pct_change(pt, now, fl)
             snow = (Xt["f_snow_mm"] > 0.5).values
             rows.append({
                 "mode": m, "n_test": int(te.sum()),
@@ -114,14 +157,15 @@ class CongestionForecaster:
             x = build_features(window, m, self.hist[m], fc, self.h).iloc[[-1]]
             (pt,), (lo,), (hi,) = self._predict_rows(m, x)
             now = float(x["tt_now"].iloc[0])
-            out[m] = ModeForecast(m, cfg["label"], now, pt, lo, hi, pct_change(pt, now),
-                                  pct_change(lo, now), pct_change(hi, now), self._drivers(m, x, pt, now))
+            fl = self._floor(m)
+            out[m] = ModeForecast(m, cfg["label"], now, pt, lo, hi, pct_change(pt, now, fl),
+                                  pct_change(lo, now, fl), pct_change(hi, now, fl), self._drivers(m, x, pt, now))
         return out
 
     def _drivers(self, m, x, pred, now):
         """Counterfactual attribution: re-predict with one factor group neutralised.
         Groups overlap (they're correlated), so the numbers are approximate, not additive."""
-        model = self.models[m]["point"]
+        fl = self._floor(m)
         cf = {}
         w = x.copy()
         w[["f_snow_mm", "f_rain_mm", "f_snow_depth_cm"]] = 0.0
@@ -132,4 +176,4 @@ class CongestionForecaster:
                      ("hist_tt_target", "hist_tt_now"), ("hist_dem_target", "hist_dem_now")]:
             t[a] = x[b].values
         cf["timing"] = t     # calendar + historical congestion/demand pattern at the target hour
-        return {k: float(pct_change(pred, now) - pct_change(model.predict(v[self.cols[m]])[0], now)) for k, v in cf.items()}
+        return {k: float(pct_change(pred, now, fl) - pct_change(self._point(m, v)[0], now, fl)) for k, v in cf.items()}

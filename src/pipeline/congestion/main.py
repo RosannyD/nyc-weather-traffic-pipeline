@@ -3,7 +3,7 @@ Run from this folder (src/pipeline/congestion):
 
     python main.py                                   # synthetic data, auto-picked snowy test-year scenario
     python main.py --db ../../../data/pipeline.db    # team pipeline data (backtest on the last 20%)
-    python main.py --db ../../../data/pipeline.db --live   # forecast for the latest newest data hour
+    python main.py --db ../../../data/pipeline.db --live   # forecast for the latest data hour
     python main.py --data my_hourly.csv --train-end "2024-12-31 23:00"
 """
 import argparse
@@ -35,6 +35,8 @@ def main():
     ap.add_argument("--when", help="forecast origin, e.g. '2025-02-10 12:00' (default: auto-pick)")
     ap.add_argument("--db", help="team SQLite pipeline (data/pipeline.db) instead of synthetic data")
     ap.add_argument("--live", action="store_true", help="with --db: train on all data, forecast from the newest hour")
+    ap.add_argument("--residual", action="store_true", help="experimental: predict the gap from the typical value instead of the raw level")
+    ap.add_argument("--calibrate", action="store_true", help="calibrate the 80%% range on a held-back slice of the training data")
     ap.add_argument("--no-car", action="store_true", help="with --db: ignore traffic_historical, model subway/LIRR only")
     ap.add_argument("--route-miles", type=float, default=12.0, help="only scales minutes, not percent change")
     ap.add_argument("--weather-borough", default="Queens")
@@ -65,7 +67,7 @@ def main():
     print(f"Data: {df.index.min():%Y-%m-%d} to {df.index.max():%Y-%m-%d} ({len(df):,} hourly rows); "
           f"train <= {train_end:%Y-%m-%d}, test after")
 
-    fc = CongestionForecaster(HORIZON_H).fit(df, train_end)
+    fc = CongestionForecaster(HORIZON_H, residual=a.residual, calibrate=a.calibrate).fit(df, train_end)
 
     if not a.live:
         metrics = fc.evaluate(train_end + pd.Timedelta(hours=1))
@@ -77,9 +79,9 @@ def main():
     if a.live:
         origin = df[primary].last_valid_index()
         wx, target = latest_forecast(a.db, a.weather_borough, df.loc[origin, "snow_depth_cm"])
-        print(f"Live: latest newest data hour {origin}; weather forecast valid {target}")
+        print(f"Live: latest data hour {origin}; weather forecast valid {target}")
         if abs((target - origin).total_seconds()) > 9 * 3600:
-            print("WARNING: weather_6h_features is not ~6h after the newest newest data hour; "
+            print("WARNING: weather_6h_features is not ~6h after the newest data hour; "
                   "refresh both (refresh_traffic.py and the weather fetch) before trusting this forecast.")
         res = fc.predict(df, origin, forecast=wx)
     else:

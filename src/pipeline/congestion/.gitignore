@@ -1,0 +1,6 @@
+
+.env
+.env.bak
+data/pipeline.db
+outputs/
+__pycache__/

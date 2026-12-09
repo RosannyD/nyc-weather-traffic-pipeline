@@ -102,16 +102,26 @@ def fetch_subway(dataset, start, end):
 def detect_lirr_columns(sample, time_col=None, occ_col=None):
     cols = list(sample.columns)
     if time_col is None:
+        # Several columns can look like timestamps (service date at midnight, departure, arrival...).
+        # Pick the one whose values spread over the most hours of the day: a service date has only hour 0.
+        best, best_spread = None, 1
         for c in cols:
-            if any(k in c.lower() for k in ("time", "date")) and pd.to_datetime(sample[c], errors="coerce").notna().mean() > 0.9:
-                time_col = c
-                break
+            if not any(k in c.lower() for k in ("time", "date", "depart", "arriv")):
+                continue
+            parsed = pd.to_datetime(sample[c], errors="coerce")
+            if parsed.notna().mean() <= 0.9:
+                continue
+            spread = parsed.dt.hour.nunique()
+            if spread > best_spread or (spread == best_spread and best is not None and "depart" in c.lower()):
+                best, best_spread = c, spread
+        time_col = best
     if occ_col is None:
         pref = [c for c in cols if "occup" in c.lower()]
         occ_col = next((c for c in pref if any(k in c.lower() for k in ("pct", "percent", "peak", "max"))),
                        pref[0] if pref else None)
     if time_col is None or occ_col is None:
-        sys.exit(f"Could not detect the LIRR time/occupancy columns. Available: {cols}\n"
+        sys.exit(f"Could not detect the LIRR time/occupancy columns (the time column must vary by hour, not be a "
+                 f"date only). Available: {cols}\n"
                  "Re-run with --lirr-time-col and --lirr-occ-col.")
     return time_col, occ_col
 

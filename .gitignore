@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+data/pipeline.db
+
+data/pipeline.db
+
+.env
+.env.bak

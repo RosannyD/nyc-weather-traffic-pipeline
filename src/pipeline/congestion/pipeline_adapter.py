@@ -91,7 +91,8 @@ def load_from_pipeline_db(db_path="data/pipeline.db", weather_borough="Queens",
     if have["lirr"]:
         x = lirr.assign(hour=pd.to_datetime(lirr["hour"])).groupby("hour").agg(
             occ=("mean_occupancy", "mean"), trips=("trips", "sum")).reindex(df.index)
-        pct = x["occ"] if x["occ"].max() <= 100.5 else 100 * x["occ"] / x["occ"].quantile(0.95)   # % of capacity
+        occ = x["occ"] * 100 if x["occ"].max() <= 1.5 else x["occ"]          # fraction of capacity -> percent
+        pct = occ if occ.max() <= 100.5 else 100 * occ / occ.quantile(0.95)    # % of capacity
         df["dem_lirr"] = x["trips"]
         df["tt_lirr"] = pct.clip(lower=5.0)
 
