@@ -246,3 +246,58 @@ test_data <- merged_data %>%
 print(dim(train_data))
 print(dim(test_data))
 print(as.data.frame(head(merged_data)))
+
+# MTA cache is pulled from MySQL by sync_mysql.py --pull-mta.
+con <- dbConnect(SQLite(), "data/pipeline.db", flags = SQLITE_RO)
+subway <- dbReadTable(con, "mta_model_cache")
+dbDisconnect(con)
+subway$time_nyc <- as.POSIXct(subway$time_nyc, tz="America/New_York")
+subway$total_ridership <- as.numeric(subway$total_ridership)
+stopifnot(!anyDuplicated(subway[c("borough", "time_nyc")]))
+print(range(subway$time_nyc))
+# Match same local weekday/hour at least 21 days earlier, allowing for weekly publication lag.
+# Use local clock keys (UTC here is only a calendar arithmetic representation).
+clock_key <- function(x) as.POSIXct(format(x, "%Y-%m-%d %H:%M:%S", tz="America/New_York"), tz="UTC")
+add_mta <- function(df) {
+    target <- clock_key(df$time_nyc)
+    keys <- paste(subway$borough, clock_key(subway$time_nyc))
+    df$mta_lag <- NA_real_
+    df$mta_age_days <- NA_real_
+    for (days in seq(21, 56, by=7)) {
+        idx <- match(paste(df$borough, target-days*86400), keys)
+        use <- is.na(df$mta_lag) & !is.na(idx)
+        df$mta_lag[use] <- subway$total_ridership[idx[use]]
+        df$mta_age_days[use] <- days
+    }
+    df
+}
+add_calendar <- function(df) {
+    df$hour <- factor(format(df$time_nyc, "%H", tz="America/New_York"), levels=sprintf("%02d",0:23))
+    df$weekday <- factor(as.POSIXlt(df$time_nyc, tz="America/New_York")$wday, levels=0:6)
+    df
+}
+# Restrict road comparison to common MTA-covered dates and complete predictors.
+road_mta <- add_mta(merged_data) %>%
+    filter(time_nyc <= max(subway$time_nyc), is.finite(mta_lag))
+# Match weather and MTA using unique timestamps
+subway_data <- historical_weather %>%
+    mutate(
+        time_nyc = as.POSIXct(
+            time_nyc,
+            format = "%Y-%m-%d %H:%M:%S",
+            tz = "America/New_York"
+        )
+    ) %>%
+    filter(!is.na(time_nyc)) %>%
+    distinct(borough, time_nyc, .keep_all = TRUE) %>%
+    inner_join(
+        subway,
+        by = c("borough", "time_nyc"),
+        relationship = "one-to-one"
+    ) %>%
+    add_mta() %>%
+    add_calendar() %>%
+    filter(is.finite(mta_lag))
+
+print(dim(subway_data))
+print(table(subway_data$borough))

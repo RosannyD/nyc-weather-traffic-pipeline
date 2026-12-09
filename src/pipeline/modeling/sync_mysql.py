@@ -1,5 +1,6 @@
 import sqlite3
 import os
+import sys
 import pandas as pd
 import certifi
 
@@ -12,7 +13,7 @@ load_dotenv(".env", override=True)
 
 # Connect to SQLite with read-only access
 sqlite_conn = sqlite3.connect(
-    "file:data/pipeline.db?mode=ro",
+    "file:data/pipeline.db?mode=rw" if "--pull-mta" in sys.argv else "file:data/pipeline.db?mode=ro",
     uri=True
 )
 
@@ -37,16 +38,18 @@ engine = create_engine(
 )
 
 try:
-    # Automatically retrieve all SQLite tables
-    tables = [
-        row[0] for row in sqlite_conn.execute("""
-            SELECT name
-            FROM sqlite_master
-            WHERE type = 'table'
-            AND name NOT LIKE 'sqlite_%'
-            ORDER BY name
-        """).fetchall()
-    ]
+    if "--pull-mta" in sys.argv:
+        df = pd.read_sql_query(text("SELECT time_nyc, borough, total_ridership FROM subway_hourly"), engine)
+        if df.empty:
+            raise ValueError("subway_hourly is empty")
+        df["time_nyc"] = pd.to_datetime(df["time_nyc"]).dt.strftime("%Y-%m-%d %H:%M:%S")
+        df.to_sql("mta_model_cache", sqlite_conn, if_exists="replace", index=False)
+        print(f"Cached {len(df):,} MTA rows for R")
+        sys.exit(0)
+
+    tables = ["prediction_results", "model_comparison", "ab_test_results", "forecast_results",
+              "mta_model_comparison", "mta_prediction_results", "mta_test_results",
+              "subway_model_comparison", "subway_prediction_results", "mta_forecast_results"]
 
     print(f"Found {len(tables)} tables")
 
