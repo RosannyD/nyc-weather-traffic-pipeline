@@ -24,8 +24,8 @@ model_B <- lm(formula_B, data = train_data)
 
 # Display statistical results
 # PLACEHOLDER: merged_data will contain weather and traffic
-summary(model_A)
-summary(model_B)
+#summary(model_A)
+#summary(model_B)
 
 # Predict traffic speed on unseen data
 pred_A <- predict(model_A, newdata = test_data)
@@ -110,7 +110,7 @@ prediction_results <- data.frame(
     absolute_error_B = abs(error_B)
 )
 
-print(head(prediction_results))
+#print(head(prediction_results))
 
 
 # Compare A/B/C on identical observations and chronological split.
@@ -153,8 +153,8 @@ sp <- pmax(0,predict(model_D,newdata=s$test))
 sa <- s$test$total_ridership
 subway_model_comparison <- rbind(metric(sa,s$test$mta_lag,"Historical baseline"),metric(sa,sp,"Model D"))
 subway_prediction_results <- data.frame(borough=s$test$borough,time_nyc=s$test$time_nyc,actual_ridership=sa,predicted_ridership=sp,historical_baseline=s$test$mta_lag,mta_age_days=s$test$mta_age_days)
-print(mta_model_comparison)
-print(mta_test_results)
-print(subway_model_comparison)
+#print(mta_model_comparison)
+#print(mta_test_results)
+#print(subway_model_comparison)
 
 

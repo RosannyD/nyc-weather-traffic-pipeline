@@ -1,12 +1,33 @@
-version: '3.8'
-
 services:
-  app:
+  backend:
     build: .
-    container_name: nyc_traffic_app
+    container_name: nyc_traffic_backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
     volumes:
-      - .:/app
+      - ./data:/app/data
+    restart: unless-stopped
+
+  collector:
+    build: .
+    container_name: nyc_traffic_collector
+    command: python refresh_live_traffic.py
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: nyc_traffic_frontend
+    ports:
+      - "5173:5173"
     environment:
-      - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY}
-      - NYC_APP_TOKEN=${NYC_APP_TOKEN}
-    command: python src/pipeline/fetch_data.py
+      - BACKEND_URL=http://backend:8000
+    depends_on:
+      - backend
+    restart: unless-stopped

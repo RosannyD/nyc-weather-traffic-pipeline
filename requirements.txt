@@ -5,3 +5,8 @@ scikit-learn==1.4.2
 statsmodels==0.14.2
 python-dotenv==1.0.1
 sodapy==2.2.0
+fastapi
+uvicorn[standard]
+sqlalchemy
+pymysql
+certifi

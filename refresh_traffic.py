@@ -15,7 +15,6 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DB_PATH = PROJECT_DIR / "data" / "pipeline.db"
 
 START_DATE = "2025-11-01"
-END_DATE = "2026-12-09"
 
 PAGE_LIMIT = 50000
 
@@ -41,8 +40,11 @@ TRAFFIC_COLUMNS = [
 
 # Retrieve data directly from NYC OpenData API
 def get_json(params):
+
     for attempt in range(3):
+
         try:
+
             response = requests.get(
                 TRAFFIC_URL,
                 params=params,
@@ -50,6 +52,7 @@ def get_json(params):
             )
 
             if response.status_code in [429, 500, 502, 503, 504]:
+
                 if attempt < 2:
                     time.sleep(2 ** attempt)
                     continue
@@ -66,8 +69,10 @@ def get_json(params):
 
             return result
 
-        except (requests.exceptions.Timeout,
-                requests.exceptions.ConnectionError):
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError
+        ):
 
             if attempt == 2:
                 raise
@@ -77,6 +82,7 @@ def get_json(params):
 
 # Connect to the existing SQLite database
 def initialize_database():
+
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     con = sqlite3.connect(DB_PATH, timeout=60)
@@ -118,16 +124,20 @@ def initialize_database():
 
 # Retrieve all traffic records within a time range
 def fetch_traffic(start, end):
+
     records = []
     offset = 0
 
     while True:
+
         batch = get_json({
             "$select": ",".join(TRAFFIC_COLUMNS),
+
             "$where": (
                 f"data_as_of >= '{start.isoformat()}' "
                 f"AND data_as_of < '{end.isoformat()}'"
             ),
+
             "$order": "data_as_of ASC, :id ASC",
             "$limit": PAGE_LIMIT,
             "$offset": offset
@@ -145,6 +155,7 @@ def fetch_traffic(start, end):
 
 # Clean invalid traffic observations
 def clean_traffic(traffic):
+
     traffic = traffic.copy()
 
     traffic["data_as_of"] = pd.to_datetime(
@@ -153,6 +164,7 @@ def clean_traffic(traffic):
     )
 
     for column in ["speed", "travel_time", "status"]:
+
         traffic[column] = pd.to_numeric(
             traffic[column],
             errors="coerce"
@@ -178,6 +190,7 @@ def clean_traffic(traffic):
 
 # Calculate hourly averages for each borough
 def aggregate_traffic(traffic):
+
     hourly = (
         traffic.groupby(["hour", "borough"])
         .agg(
@@ -197,6 +210,7 @@ def aggregate_traffic(traffic):
 
 # Insert or update historical traffic records
 def save_historical(con, hourly):
+
     con.executemany("""
         INSERT INTO traffic_historical (
             hour,
@@ -205,33 +219,58 @@ def save_historical(con, hourly):
             mean_travel_time,
             valid_observations
         )
+
         VALUES (?, ?, ?, ?, ?)
 
         ON CONFLICT(hour, borough)
+
         DO UPDATE SET
             mean_speed = excluded.mean_speed,
             mean_travel_time = excluded.mean_travel_time,
             valid_observations = excluded.valid_observations
+
     """, hourly.itertuples(index=False, name=None))
 
 
 # Collect historical traffic in daily batches
 def fetch_historical_traffic(con):
-    dates = pd.date_range(START_DATE, END_DATE)
+
+    # Get the current New York time
+    now = pd.Timestamp.now(
+        tz="America/New_York"
+    ).tz_localize(None)
+
+    today = now.normalize()
+
+    # Only collect completed hours
+    cutoff = now.floor("h")
+
+    # Recollect the previous two days and today
+    recent_start = today - pd.Timedelta(days=2)
+
+    dates = pd.date_range(
+        START_DATE,
+        today + pd.Timedelta(days=1)
+    )
 
     for start, end in zip(dates[:-1], dates[1:]):
 
         date = str(start.date())
 
-        # Skip dates already successfully collected
         completed = con.execute("""
             SELECT 1
             FROM traffic_collection_log
             WHERE collection_date = ?
         """, (date,)).fetchone()
 
-        if completed:
-            print(f"Skipping {date}: already collected.")
+        # Skip older dates that were already collected
+        if completed and start < recent_start:
+            continue
+
+        # Exclude the currently unfinished hour
+        end = min(end, cutoff)
+
+        if end <= start:
             continue
 
         print(f"Fetching {date}...", flush=True)
@@ -239,27 +278,39 @@ def fetch_historical_traffic(con):
         raw = fetch_traffic(start, end)
 
         if raw.empty:
+
             print(f"No records found for {date}.")
             continue
 
         cleaned = clean_traffic(raw)
+
         hourly = aggregate_traffic(cleaned)
 
         if hourly.empty:
+
             print(f"No valid records for {date}.")
             continue
 
-        # Save data and collection progress together
+        # Save or update traffic and collection progress
         with con:
+
             save_historical(con, hourly)
 
             con.execute("""
                 INSERT INTO traffic_collection_log
                 VALUES (?, ?, ?)
+
+                ON CONFLICT(collection_date)
+
+                DO UPDATE SET
+                    raw_records = excluded.raw_records,
+                    hourly_records = excluded.hourly_records
+
             """, (date, len(raw), len(hourly)))
 
         total = con.execute("""
-            SELECT COUNT(*) FROM traffic_historical
+            SELECT COUNT(*)
+            FROM traffic_historical
         """).fetchone()[0]
 
         print(
@@ -272,6 +323,7 @@ def fetch_historical_traffic(con):
 
 # Refresh the latest available traffic hour
 def refresh_live_traffic(con):
+
     records = get_json({
         "$select": "data_as_of",
         "$order": "data_as_of DESC",
@@ -279,6 +331,7 @@ def refresh_live_traffic(con):
     })
 
     if not records:
+
         raise ValueError("No live traffic data available.")
 
     latest = pd.Timestamp(records[0]["data_as_of"])
@@ -289,17 +342,21 @@ def refresh_live_traffic(con):
     raw = fetch_traffic(start, end)
 
     if raw.empty:
+
         print("No traffic records available.")
         return
 
     cleaned = clean_traffic(raw)
+
     hourly = aggregate_traffic(cleaned)
 
     if hourly.empty:
+
         print("No valid live traffic records.")
         return
 
     with con:
+
         con.execute("DELETE FROM traffic_latest_hourly")
 
         con.executemany("""
@@ -314,6 +371,7 @@ def refresh_live_traffic(con):
 
 # Display historical database statistics
 def show_database_summary(con):
+
     summary = pd.read_sql_query("""
         SELECT
             COUNT(*) AS total_records,
@@ -324,24 +382,33 @@ def show_database_summary(con):
     """, con)
 
     print("\nHistorical traffic database summary:")
+
     print(summary.to_string(index=False))
 
 
 # Execute the traffic pipeline
 def main():
+
     con = initialize_database()
 
     try:
+
         if "--live" in sys.argv:
+
             refresh_live_traffic(con)
+
         else:
+
             fetch_historical_traffic(con)
+
             show_database_summary(con)
 
     except KeyboardInterrupt:
+
         print("\nCollection stopped. Completed days are saved.")
 
     finally:
+
         con.close()
 
 

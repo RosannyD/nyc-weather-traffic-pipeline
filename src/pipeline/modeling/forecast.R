@@ -141,8 +141,8 @@ mta_forecast_results <- f %>%
     )
 
 # Display integrated predictions
-print("MTA Forecast Results:")
-print(as.data.frame(mta_forecast_results))
+#print("MTA Forecast Results:")
+#print(as.data.frame(mta_forecast_results))
 
 # Check unavailable predictions
 if (anyNA(f$predicted_C) ||
@@ -231,7 +231,7 @@ tryCatch({
     })
 
     # Verify saved tables
-    print(dbListTables(con))
+   # print(dbListTables(con))
 
     print("All modeling results saved successfully!")
 

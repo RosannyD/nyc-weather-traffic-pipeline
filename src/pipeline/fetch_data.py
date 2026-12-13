@@ -3,6 +3,9 @@ from pathlib import Path
 import sqlite3
 import pandas as pd
 import requests
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # Anchored to project root: src/pipeline/fetch_data.py -> parents[2] is project root
 BASE_DIR = Path(__file__).resolve().parents[2]
